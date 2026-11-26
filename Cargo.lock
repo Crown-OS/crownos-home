@@ -519,9 +519,12 @@ dependencies = [
  "crownplugin-view",
  "geometry",
  "graphics",
+ "motion",
  "reactive",
+ "semantics",
  "view",
  "widgets",
+ "windowing",
 ]
 
 [[package]]
