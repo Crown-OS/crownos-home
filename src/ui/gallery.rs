@@ -4,7 +4,7 @@
 
 use crownui::prelude::{
     AnyView, Color, CursorIcon, Cx, Listeners, Point, Role, Runtime, Semantic, Size, Spring,
-    Styled, View, WHITE, hstack, keyed, scroll_view, show, spacer, text, vstack,
+    Styled, View, BLACK, WHITE, hstack, keyed, scroll_view, show, spacer, text, vstack,
 };
 
 use crate::ui::{carry::carries, desk::Desk, gesture::Grip};
@@ -114,12 +114,28 @@ fn plugins(desk: Desk, palette: Palette) -> impl View {
     )
 }
 
+/// Foreground that stays legible on an accent fill: dark ink on light accents,
+/// white on dark accents. Chosen from the accent's WCAG relative luminance so
+/// the normal-size label clears the 4.5:1 minimum on every supported accent.
+fn on_accent(accent: Color) -> Color {
+    let linear = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powi(2) }
+    };
+    let luminance = 0.2126 * linear(accent.r) + 0.7152 * linear(accent.g) + 0.0722 * linear(accent.b);
+    if luminance > 0.179 {
+        BLACK
+    } else {
+        WHITE
+    }
+}
+
 fn header(desk: Desk, palette: &Palette) -> impl View + use<> {
     let done = hstack(
         text("Done")
             .text_size(13.5)
             .font_weight(600)
-            .text_color(WHITE),
+            .text_color(on_accent(palette.accent)),
     )
     .items_center()
     .h(28.0)
