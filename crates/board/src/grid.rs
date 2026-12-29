@@ -47,19 +47,17 @@ impl Area {
         }
     }
 
-    fn end_column(&self) -> i32 {
-        self.column + self.columns as i32
+    fn end_column(&self) -> i64 {
+        i64::from(self.column) + i64::from(self.columns)
     }
 
-    fn end_row(&self) -> i32 {
-        self.row + self.rows as i32
+    fn end_row(&self) -> i64 {
+        i64::from(self.row) + i64::from(self.rows)
     }
 
     pub fn overlaps(&self, other: &Area) -> bool {
-        self.column < other.end_column()
-            && other.column < self.end_column()
-            && self.row < other.end_row()
-            && other.row < self.end_row()
+        i64::from(self.column.max(other.column)) < self.end_column().min(other.end_column())
+            && i64::from(self.row.max(other.row)) < self.end_row().min(other.end_row())
     }
 }
 
@@ -275,6 +273,42 @@ mod tests {
         });
         assert_eq!(grid.span(frame.size), (3, 2));
         assert_eq!(grid.span(Size::new(10.0, 10.0)), (1, 1));
+    }
+
+    #[test]
+    fn an_empty_area_never_occupies_a_cell_inside_another_widget() {
+        let widget = Area {
+            column: -2,
+            row: -2,
+            columns: 4,
+            rows: 4,
+        };
+        for empty in [
+            Area {
+                columns: 0,
+                ..Area::cell(0, 0)
+            },
+            Area {
+                rows: 0,
+                ..Area::cell(0, 0)
+            },
+        ] {
+            assert!(!widget.overlaps(&empty));
+            assert!(!empty.overlaps(&widget));
+        }
+    }
+
+    #[test]
+    fn overlap_includes_the_last_representable_grid_cell() {
+        let last = Area::cell(i32::MAX, i32::MAX);
+        let wide = Area {
+            column: 1,
+            columns: u32::MAX,
+            ..last
+        };
+        assert!(wide.overlaps(&last));
+        assert!(last.overlaps(&wide));
+        assert!(!wide.overlaps(&Area::cell(0, i32::MAX)));
     }
 
     #[test]
