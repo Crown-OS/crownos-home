@@ -135,12 +135,17 @@ fn on_accent(accent: Color) -> Color {
     }
 }
 
-fn header(desk: Desk, palette: &Palette) -> impl View + use<> {
-    let done = hstack(
+fn done_button(desk: Desk, palette: &Palette) -> impl View + use<> {
+    // Use an opaque backing so the wallpaper cannot change the label contrast.
+    let fill = Color {
+        a: 1.0,
+        ..palette.panel.tint.lerp(palette.accent, palette.accent.a)
+    };
+    hstack(
         text("Done")
             .text_size(13.5)
             .font_weight(600)
-            .text_color(on_accent(palette.accent)),
+            .text_color(on_accent(fill)),
     )
     .items_center()
     .h(28.0)
@@ -148,21 +153,24 @@ fn header(desk: Desk, palette: &Palette) -> impl View + use<> {
     .rounded(14.0)
     .role(Role::Button)
     .label("Done")
-    .bg(palette.accent)
+    .bg(fill)
     .cursor(CursorIcon::Pointer)
     .hover(|style| style.scale(1.05))
     .transition(Spring::snappy())
     .on_click(move |cx, event| {
         event.stop_propagation();
         desk.finish_editing(cx);
-    });
+    })
+}
+
+fn header(desk: Desk, palette: &Palette) -> impl View + use<> {
     hstack((
         text("Add Widgets")
             .text_size(19.0)
             .font_weight(600)
             .text_color(palette.panel_ink),
         spacer(),
-        done,
+        done_button(desk, palette),
     ))
     .items_center()
 }
@@ -247,22 +255,32 @@ mod contrast_tests {
     }
 
     #[test]
-    fn gallery_header_draws_done_on_green_and_blue() {
-        for accent in [0x4ade80, 0x5aa2ff] {
+    fn done_uses_the_contrasting_text_color_even_for_transparent_accents() {
+        for (dark, accent, ink) in [
+            (true, rgb(0x4ade80), BLACK),
+            (true, rgb(0x5aa2ff), BLACK),
+            (true, WHITE.with_alpha_factor(0.0), WHITE),
+            (false, BLACK.with_alpha_factor(0.0), BLACK),
+        ] {
             let mut app = TestApp::new(component(move |cx| {
-                let palette = Palette::new(true, rgb(accent));
+                let palette = Palette::new(dark, accent);
                 let ambient = Ambient {
                     now: cx.signal(jiff::Zoned::now()),
                     palette: cx.memo(move |_| palette),
                     plugins: Plugins::idle(cx).0,
                 };
                 let desk = Desk::new(cx, BoardSpec::default(), None, ambient, Finish::Sample);
-                header(desk, &palette)
+                done_button(desk, &palette)
             }));
             app.settle();
-            let snapshot = app.snapshot();
-            assert!(snapshot.contains(&format!("#{accent:06x}ff")), "{snapshot}");
-            assert!(snapshot.contains("text \"Done\""), "{snapshot}");
+            assert!(app.frame_snapshot().contains(r#"text "Done""#));
+            let tree = app.ui().cx().tree();
+            let colors: Vec<_> = tree
+                .iter()
+                .filter(|(_, node)| node.name() == "text")
+                .map(|(_, node)| node.style().text.color)
+                .collect();
+            assert_eq!(colors, [Some(ink)]);
         }
     }
 }
