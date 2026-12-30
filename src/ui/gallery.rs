@@ -3,7 +3,7 @@
 //! space, and a widget dragged back onto the pane is put away.
 
 use crownui::prelude::{
-    AnyView, Color, CursorIcon, Cx, Listeners, Point, Role, Runtime, Semantic, Size, Spring,
+    AnyView, BLACK, Color, CursorIcon, Cx, Listeners, Point, Role, Runtime, Semantic, Size, Spring,
     Styled, View, WHITE, hstack, keyed, scroll_view, show, spacer, text, vstack,
 };
 
@@ -114,12 +114,38 @@ fn plugins(desk: Desk, palette: Palette) -> impl View {
     )
 }
 
-fn header(desk: Desk, palette: &Palette) -> impl View + use<> {
-    let done = hstack(
+/// Foreground that stays legible on an accent fill: dark ink on light accents,
+/// white on dark accents. Chosen from the accent's WCAG relative luminance so
+/// the normal-size label clears the 4.5:1 minimum on every supported accent.
+fn on_accent(accent: Color) -> Color {
+    let linear = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance =
+        0.2126 * linear(accent.r) + 0.7152 * linear(accent.g) + 0.0722 * linear(accent.b);
+    if (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) {
+        BLACK
+    } else {
+        WHITE
+    }
+}
+
+fn done_button(desk: Desk, palette: &Palette) -> impl View + use<> {
+    // Use an opaque backing so the wallpaper cannot change the label contrast.
+    let fill = Color {
+        a: 1.0,
+        ..palette.panel.tint.lerp(palette.accent, palette.accent.a)
+    };
+    hstack(
         text("Done")
             .text_size(13.5)
             .font_weight(600)
-            .text_color(WHITE),
+            .text_color(on_accent(fill)),
     )
     .items_center()
     .h(28.0)
@@ -127,21 +153,24 @@ fn header(desk: Desk, palette: &Palette) -> impl View + use<> {
     .rounded(14.0)
     .role(Role::Button)
     .label("Done")
-    .bg(palette.accent)
+    .bg(fill)
     .cursor(CursorIcon::Pointer)
     .hover(|style| style.scale(1.05))
     .transition(Spring::snappy())
     .on_click(move |cx, event| {
         event.stop_propagation();
         desk.finish_editing(cx);
-    });
+    })
+}
+
+fn header(desk: Desk, palette: &Palette) -> impl View + use<> {
     hstack((
         text("Add Widgets")
             .text_size(19.0)
             .font_weight(600)
             .text_color(palette.panel_ink),
         spacer(),
-        done,
+        done_button(desk, palette),
     ))
     .items_center()
 }
@@ -202,5 +231,56 @@ mod tests {
         assert_eq!(one, Size::new(PREVIEW_CELL, PREVIEW_CELL));
         let wide = preview_size(2, 1);
         assert_eq!(wide.width, 2.0 * PREVIEW_CELL + PREVIEW_GAP.0);
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+    use crownhome_board::BoardSpec;
+    use crownhome_services::plugins::Plugins;
+    use crownhome_widgets::Ambient;
+    use crowntest::TestApp;
+    use crownui::prelude::{component, rgb};
+
+    #[test]
+    fn done_uses_the_higher_contrast_ink() {
+        for accent in [0x8f6dfb, 0x5aa2ff, 0x4ade80, 0xfb923c, 0xf472b6, 0x828fff] {
+            assert_eq!(on_accent(rgb(accent)), BLACK);
+        }
+        for accent in [0x000000, 0x696969, 0x757575] {
+            assert_eq!(on_accent(rgb(accent)), WHITE);
+        }
+        assert_eq!(on_accent(rgb(0x767676)), BLACK);
+    }
+
+    #[test]
+    fn done_uses_the_contrasting_text_color_even_for_transparent_accents() {
+        for (dark, accent, ink) in [
+            (true, rgb(0x4ade80), BLACK),
+            (true, rgb(0x5aa2ff), BLACK),
+            (true, WHITE.with_alpha_factor(0.0), WHITE),
+            (false, BLACK.with_alpha_factor(0.0), BLACK),
+        ] {
+            let mut app = TestApp::new(component(move |cx| {
+                let palette = Palette::new(dark, accent);
+                let ambient = Ambient {
+                    now: cx.signal(jiff::Zoned::now()),
+                    palette: cx.memo(move |_| palette),
+                    plugins: Plugins::idle(cx).0,
+                };
+                let desk = Desk::new(cx, BoardSpec::default(), None, ambient, Finish::Sample);
+                done_button(desk, &palette)
+            }));
+            app.settle();
+            assert!(app.frame_snapshot().contains(r#"text "Done""#));
+            let tree = app.ui().cx().tree();
+            let colors: Vec<_> = tree
+                .iter()
+                .filter(|(_, node)| node.name() == "text")
+                .map(|(_, node)| node.style().text.color)
+                .collect();
+            assert_eq!(colors, [Some(ink)]);
+        }
     }
 }
