@@ -3,8 +3,8 @@
 //! space, and a widget dragged back onto the pane is put away.
 
 use crownui::prelude::{
-    AnyView, Color, CursorIcon, Cx, Listeners, Point, Role, Runtime, Semantic, Size, Spring,
-    Styled, View, BLACK, WHITE, hstack, keyed, scroll_view, show, spacer, text, vstack,
+    AnyView, BLACK, Color, CursorIcon, Cx, Listeners, Point, Role, Runtime, Semantic, Size, Spring,
+    Styled, View, WHITE, hstack, keyed, scroll_view, show, spacer, text, vstack,
 };
 
 use crate::ui::{carry::carries, desk::Desk, gesture::Grip};
@@ -120,10 +120,15 @@ fn plugins(desk: Desk, palette: Palette) -> impl View {
 fn on_accent(accent: Color) -> Color {
     let linear = |c: f32| {
         let c = c.clamp(0.0, 1.0);
-        if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powi(2) }
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
     };
-    let luminance = 0.2126 * linear(accent.r) + 0.7152 * linear(accent.g) + 0.0722 * linear(accent.b);
-    if luminance > 0.179 {
+    let luminance =
+        0.2126 * linear(accent.r) + 0.7152 * linear(accent.g) + 0.0722 * linear(accent.b);
+    if (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) {
         BLACK
     } else {
         WHITE
@@ -218,5 +223,46 @@ mod tests {
         assert_eq!(one, Size::new(PREVIEW_CELL, PREVIEW_CELL));
         let wide = preview_size(2, 1);
         assert_eq!(wide.width, 2.0 * PREVIEW_CELL + PREVIEW_GAP.0);
+    }
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+    use crownhome_board::BoardSpec;
+    use crownhome_services::plugins::Plugins;
+    use crownhome_widgets::Ambient;
+    use crowntest::TestApp;
+    use crownui::prelude::{component, rgb};
+
+    #[test]
+    fn done_uses_the_higher_contrast_ink() {
+        for accent in [0x8f6dfb, 0x5aa2ff, 0x4ade80, 0xfb923c, 0xf472b6, 0x828fff] {
+            assert_eq!(on_accent(rgb(accent)), BLACK);
+        }
+        for accent in [0x000000, 0x696969, 0x757575] {
+            assert_eq!(on_accent(rgb(accent)), WHITE);
+        }
+        assert_eq!(on_accent(rgb(0x767676)), BLACK);
+    }
+
+    #[test]
+    fn gallery_header_draws_done_on_green_and_blue() {
+        for accent in [0x4ade80, 0x5aa2ff] {
+            let mut app = TestApp::new(component(move |cx| {
+                let palette = Palette::new(true, rgb(accent));
+                let ambient = Ambient {
+                    now: cx.signal(jiff::Zoned::now()),
+                    palette: cx.memo(move |_| palette),
+                    plugins: Plugins::idle(cx).0,
+                };
+                let desk = Desk::new(cx, BoardSpec::default(), None, ambient, Finish::Sample);
+                header(desk, &palette)
+            }));
+            app.settle();
+            let snapshot = app.snapshot();
+            assert!(snapshot.contains(&format!("#{accent:06x}ff")), "{snapshot}");
+            assert!(snapshot.contains("text \"Done\""), "{snapshot}");
+        }
     }
 }
